@@ -1,69 +1,102 @@
-#include <math.h>
+#include <cmath>
 #include "knn.hh"
 
-
-// Applies a gaussian convolution
-std::valarray<double> gauss_conv(cv::Mat image, int x, int y, int conv_size, double h_param)
+// Gaussian-weighted bilateral-like convolution
+std::valarray<double> gauss_conv(const cv::Mat& image, int x, int y, int conv_size, double h_param)
 {
-    std::valarray<double> rgb = {0, 0, 0};
-    std::valarray<double> cnt = {0, 0, 0};
-    int cx = 0;
-    for (int j = y - conv_size; j < y + conv_size; j++)
+    std::valarray<double> rgb = {0.0, 0.0, 0.0};
+    std::valarray<double> cnt = {0.0, 0.0, 0.0};
+
+    for (int j = y - conv_size; j <= y + conv_size; ++j)
     {
-        for (int i = x - conv_size; i < x + conv_size; i++)
+        for (int i = x - conv_size; i <= x + conv_size; ++i)
         {
-            if (i >= 0 and j >= 0)
+            if (i >= 0 && j >= 0 && i < image.cols && j < image.rows)
             {
-                auto ux = image.at<cv::Vec3b>(x, y);
-                auto uy = image.at<cv::Vec3b>(i, j);
-                double c1 = std::exp(-(std::pow(std::abs(i + j - (x + y)), 2)) / (float)std::pow(conv_size, 2));
-                double h_div = std::pow(h_param, 2);
+                auto ux = image.at<cv::Vec3b>(y, x);
+                auto uy = image.at<cv::Vec3b>(j, i);
+                double c1 = std::exp(-((i - x)*(i - x) + (j - y)*(j - y)) / (2.0 * std::pow(conv_size, 2)));
+                double h2 = std::pow(h_param, 2);
 
-                std::valarray<double> c2 = {std::exp(-(std::pow(std::abs(uy[0] - ux[0]), 2)) / h_div),
-                    std::exp(-(std::pow(std::abs(uy[1] - ux[1]), 2)) / h_div),
-                    std::exp(-(std::pow(std::abs(uy[2] - ux[2]), 2)) / h_div)};
-
-                std::valarray<double> c = {c1, c1, c1};
-
-                rgb[0] += uy[0] * c1 * c2[0];
-                rgb[1] += uy[1] * c1 * c2[1];
-                rgb[2] += uy[2] * c1 * c2[2];
-
-                cnt[0] += c1 * c2[0];
-                cnt[1] += c1 * c2[1];
-                cnt[2] += c1 * c2[2];
+                for (int k = 0; k < 3; ++k)
+                {
+                    double c2 = std::exp(-std::pow(uy[k] - ux[k], 2) / h2);
+                    double w = c1 * c2;
+                    rgb[k] += uy[k] * w;
+                    cnt[k] += w;
+                }
             }
         }
     }
-    if (cnt[0] != 0 and cnt[1] != 0 and cnt[2] != 0)
-    {
-        rgb[0] /= cnt[0];
-        rgb[1] /= cnt[1];
-        rgb[2] /= cnt[2];
-    }
+
+    for (int k = 0; k < 3; ++k)
+        if (cnt[k] != 0) rgb[k] /= cnt[k];
+
     return rgb;
 }
 
-
-// Hat function of the K-Nearest Neighbors algorithm
-// Removes the noise of an image
-cv::Mat knn(cv::Mat image, int conv_size, double h_param)
+cv::Mat knn(const cv::Mat& image, int conv_size, double h_param)
 {
-    auto knn_img = image.clone();
-    for (int y = 0; y < image.cols; y++)
+    cv::Mat knn_img = image.clone();
+
+    for (int y = 0; y < image.rows; ++y)
     {
-        for (int x = 0; x < image.rows; x++)
+        for (int x = 0; x < image.cols; ++x)
         {
-           auto gc = gauss_conv(image, x, y, conv_size, h_param);
-           //auto gc = image.at<cv::Vec3b>(y, x);
-           knn_img.at<cv::Vec3b>(x, y)[0] = gc[0];
-           knn_img.at<cv::Vec3b>(x, y)[1] = gc[1];
-           knn_img.at<cv::Vec3b>(x, y)[2] = gc[2];
+            auto gc = gauss_conv(image, x, y, conv_size, h_param);
+            knn_img.at<cv::Vec3b>(y, x) = cv::Vec3b(gc[0], gc[1], gc[2]);
         }
     }
     return knn_img;
 }
 
+<<<<<<< HEAD
+cv::Mat knn_grey(const cv::Mat& image, int conv_size, double h_param)
+{
+    cv::Mat gray;
+    if (image.channels() == 3)
+        cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    else
+        gray = image.clone();
+
+    cv::Mat dst = gray.clone();
+    double h2 = std::pow(h_param, 2);
+
+    for (int y = 0; y < gray.rows; ++y)
+    {
+        for (int x = 0; x < gray.cols; ++x)
+        {
+            double num = 0.0;
+            double den = 0.0;
+            double center = gray.at<uchar>(y, x);
+
+            for (int j = y - conv_size; j <= y + conv_size; ++j)
+            {
+                for (int i = x - conv_size; i <= x + conv_size; ++i)
+                {
+                    if (i >= 0 && j >= 0 && i < gray.cols && j < gray.rows)
+                    {
+                        double neighbor = gray.at<uchar>(j, i);
+
+                        double c1 = std::exp(-((i - x)*(i - x) + (j - y)*(j - y)) / (2.0 * std::pow(conv_size, 2)));
+                        double c2 = std::exp(-std::pow(neighbor - center, 2) / h2);
+                        double w = c1 * c2;
+
+                        num += neighbor * w;
+                        den += w;
+                    }
+                }
+            }
+
+            if (den != 0)
+                dst.at<uchar>(y, x) = static_cast<uchar>(num / den);
+        }
+    }
+
+    return dst;
+}
+
+=======
 
 // Applies a gauss convolution given a location and a grey image
 double gauss_conv_gray(cv::Mat image, int x, int y, int conv_size, double h_param)
@@ -113,3 +146,4 @@ cv::Mat knn_grey(cv::Mat image, int conv_size, double h_param)
     }
     return knn_img;
 }
+>>>>>>> upstream/master

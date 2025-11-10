@@ -1,4 +1,4 @@
-# Image Processing with CUDA C++
+# Image and Video Processing with CUDA C++
 
 ## Objective
 The objective of this project is to implement from scratch in CUDA C++ various image processing algorithms.
@@ -8,8 +8,6 @@ A Cpu and a Gpu version of the following algorithms is implemented and commented
 - K-Nearest Neighbors De-Noising
 - Convolution Blurring
 - Pixelize
-
-We benchmarked the [Gpu](https://github.com/ConsciousML/canny-edge-cuda/blob/master/src/gpu/bench/benchs.ipynb) and [Cpu](https://github.com/ConsciousML/canny-edge-cuda/blob/master/src/cpu/bench/benchs.ipynb) version.
 
 ## Setup:
 Make sure you have a CUDA capable GPU and install cudatoolkit for your OS.
@@ -23,7 +21,8 @@ Then run:
 
 ## Algorithms :
 ### Canny Edge Detection
-![nlm](images/edge_detect.jpg)
+![nlm](images/phantom.jpg)
+![nlm](images/output_edges.png)
 <br>
 Detects the edges of an image.
 <br>

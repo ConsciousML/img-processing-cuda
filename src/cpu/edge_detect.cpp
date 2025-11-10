@@ -1,245 +1,217 @@
-#include <math.h>
+#include <cmath>
 #include "edge_detect.hh"
 
-// Applies a convolution at a given location x, y.
-// where conv_size is the size of the convolution mask
-std::valarray<double> simple_conv(cv::Mat image, int x, int y, int conv_size)
+using namespace cv;
+using namespace std;
+
+// =====================================================
+// Helper: simple mean convolution (already discussed)
+// =====================================================
+std::valarray<double> simple_conv(const cv::Mat& image, int x, int y, int conv_size)
 {
-    std::valarray<double> rgb = {0, 0, 0};
-    int cnt = 0;
-    for (int j = y - conv_size; j < y + conv_size; j++)
+    std::valarray<double> rgb = {0.0, 0.0, 0.0};
+    int count = 0;
+
+    for (int j = y - conv_size; j <= y + conv_size; ++j)
     {
-        for (int i = x - conv_size; i < x + conv_size; i++)
+        for (int i = x - conv_size; i <= x + conv_size; ++i)
         {
-            if (i >= 0 and j >= 0)
+            if (i >= 0 && j >= 0 && i < image.cols && j < image.rows)
             {
-		cnt++;
-                rgb[0] += image.at<cv::Vec3b>(i, j)[0];
-                rgb[1] += image.at<cv::Vec3b>(i, j)[1];
-                rgb[2] += image.at<cv::Vec3b>(i, j)[2];
+                auto pix = image.at<cv::Vec3b>(j, i);
+                rgb[0] += pix[0];
+                rgb[1] += pix[1];
+                rgb[2] += pix[2];
+                ++count;
             }
         }
     }
-    rgb[0] /= cnt;
-    rgb[1] /= cnt;
-    rgb[2] /= cnt;
+    if (count > 0) rgb /= count;
     return rgb;
 }
 
-// Applies a convolution on an entire image
-// where conv_size is the size of the convolution mask
-cv::Mat convolution(cv::Mat image, int conv_size)
+// =====================================================
+// Simple convolution across the entire image
+// =====================================================
+cv::Mat convolution(const cv::Mat& image, int conv_size)
 {
-    auto conv_img = image.clone();
-    for (int y = 0; y < image.cols; y++)
+    cv::Mat conv_img = image.clone();
+
+    for (int y = 0; y < image.rows; ++y)
     {
-        for (int x = 0; x < image.rows; x++)
+        for (int x = 0; x < image.cols; ++x)
         {
-           auto gc = simple_conv(image, x, y, conv_size);
-           conv_img.at<cv::Vec3b>(x, y)[0] = gc[0];
-           conv_img.at<cv::Vec3b>(x, y)[1] = gc[1];
-           conv_img.at<cv::Vec3b>(x, y)[2] = gc[2];
+            auto gc = simple_conv(image, x, y, conv_size);
+            conv_img.at<cv::Vec3b>(y, x) = cv::Vec3b(gc[0], gc[1], gc[2]);
         }
     }
     return conv_img;
 }
 
-// Applies a convolution given an image, a location and a mask
-std::pair<double, double> conv_mask(cv::Mat image, int x, int y, int conv_size, int mask1[][3], int mask2[][3])
+// =====================================================
+// Compute gradient magnitude & direction using masks
+// =====================================================
+static std::pair<double, double> conv_mask_pixel(
+    const cv::Mat& image, int x, int y,
+    const int maskX[3][3], const int maskY[3][3])
 {
-    double sum1 = 0.0;
-    double sum2 = 0.0;
-    int u = 0;
-    int v = 0;
-    double cnt1 = 0;
-    double cnt2 = 0;
-    for (int j = y - conv_size; j <= y + conv_size; j++)
-    {
-        for (int i = x - conv_size; i <= x + conv_size; i++)
-        {
-            if (i >= 0 and j >= 0)
-            {
-                int weight1 = mask1[u][v];
-                int weight2 = mask2[u][v];
-                auto pix = image.at<uchar>(i, j);
-                sum1 += pix * weight1;
-                sum2 += pix * weight2;
-                cnt1 += abs(weight1);
-                cnt2 += abs(weight2);
-            }
-            v++;
-        }
-        u++;
-        v = 0;
-    }
-    double res = sqrt(pow(sum1, 2) + pow(sum2, 2));
-    double d = atan2(sum2, sum1);
-    d = (d > 0 ? d : (2 * M_PI + d)) * 360 / (2 * M_PI);
-    return std::pair<double, double>(res, d);
-}
+    double gx = 0.0, gy = 0.0;
 
-// Classifies the gradient direction for each edges
-cv::Mat non_max_suppr(cv::Mat& image, double *grad, double *dir, double thresh)
-{
-    for (int y = 0; y < image.cols; y++)
+    for (int j = -1; j <= 1; ++j)
     {
-        for (int x = 0; x < image.rows; x++)
+        for (int i = -1; i <= 1; ++i)
         {
-            double curr_dir = dir[x + y * image.rows];
-            double curr_grad = grad[x + y * image.rows];
-            if (22.5 <= curr_dir and curr_dir < 67.5
-                    and (x - 1) >= 0
-                    and (y + 1) < image.cols
-                    and (x + 1) < image.rows
-                    and (y - 1) >= 0)
+            int xx = x + i, yy = y + j;
+            if (xx >= 0 && yy >= 0 && xx < image.cols && yy < image.rows)
             {
-                double val1 = grad[(x - 1) + (y + 1) * image.rows];
-                double val2 = grad[(x + 1) + (y - 1) * image.rows];
-                if (val1 < curr_grad and val2 < curr_grad and curr_grad > thresh)
-                    image.at<uchar>(x, y) = 255;
-                else
-                    image.at<uchar>(x, y) = 0;
-            }
-            else if (67.5 <= curr_dir and curr_dir < 112.5
-                    and (x - 1) >= 0
-                    and (x + 1) < image.rows)
-            {
-                double val1 = grad[(x - 1) + y * image.rows];
-                double val2 = grad[(x + 1) + y * image.rows];
-                if (val1 < curr_grad and val2 < curr_grad and curr_grad > thresh)
-                    image.at<uchar>(x, y) = 255;
-                else
-                    image.at<uchar>(x, y) = 0;
-            }
-            else if (112.5 <= curr_dir and curr_dir < 157.5
-                    and (x - 1) >= 0
-                    and (y - 1) >= 0
-                    and (x + 1) < image.rows
-                    and (y + 1) < image.cols)
-            {
-                double val1 = grad[(x - 1) + (y - 1) * image.rows];
-                double val2 = grad[(x + 1) + (y + 1) * image.rows];
-                if (val1 < curr_grad and val2 < curr_grad and curr_grad > thresh)
-                    image.at<uchar>(x, y) = 255;
-                else
-                    image.at<uchar>(x, y) = 0;
-            }
-            else if (((0 <= curr_dir and curr_dir < 22.5)
-                    or (157.5 <= curr_dir and curr_dir <= 180.0))
-                    and (y - 1) >= 0
-                    and (y + 1) < image.cols)
-            {
-                double val1 = grad[x + (y - 1) * image.rows];
-                double val2 = grad[x + (y + 1) * image.rows];
-                if (val1 < curr_grad and val2 < curr_grad and curr_grad > thresh)
-                    image.at<uchar>(x, y) = 255;
-                else
-                    image.at<uchar>(x, y) = 0;
+                double val = image.at<uchar>(yy, xx);
+                gx += val * maskX[j + 1][i + 1];
+                gy += val * maskY[j + 1][i + 1];
             }
         }
     }
-    return image;
+
+    double magnitude = std::sqrt(gx * gx + gy * gy);
+    double angle = std::atan2(gy, gx) * 180.0 / M_PI;
+    if (angle < 0) angle += 180.0;
+
+    return { magnitude, angle };
 }
 
-// Computes the gradient of edges and fixes broken edges
-bool hysterysis(cv::Mat& image, double *grad, double *dir, double t)
+// =====================================================
+// Non-Maximum Suppression
+// =====================================================
+static cv::Mat non_max_suppression(const cv::Mat& grad, const cv::Mat& dir, double threshold)
 {
-    bool changed = false;
-    for (int y = 0; y < image.cols; y++)
+    cv::Mat suppressed = cv::Mat::zeros(grad.size(), CV_8UC1);
+
+    for (int y = 1; y < grad.rows - 1; ++y)
     {
-        for (int x = 0; x < image.rows; x++)
+        for (int x = 1; x < grad.cols - 1; ++x)
         {
-            if (image.at<uchar>(x, y) == 255)
+            double angle = dir.at<float>(y, x);
+            double mag = grad.at<float>(y, x);
+            if (mag < threshold)
                 continue;
-            double curr_dir = dir[x + y * image.rows];
-            double curr_grad = grad[x + y * image.rows];
-            if (22.5 <= curr_dir and curr_dir < 67.5
-                    and (x - 1) >= 0
-                    and (y + 1) < image.cols
-                    and (x + 1) < image.rows
-                    and (y - 1) >= 0)
+
+            double q = 0, r = 0;
+
+            // Quantize gradient direction
+            if ((0 <= angle && angle < 22.5) || (157.5 <= angle && angle <= 180))
             {
-                double dir1 = dir[(x - 1) + (y + 1) * image.rows];
-                double dir2 = dir[(x + 1) + (y - 1) * image.rows];
-                if (((22.5 <= dir1 and dir1 < 67.5) or (22.5 <= dir2 and dir2 < 67.5)) and curr_grad > t)
-                {
-                    image.at<uchar>(x, y) = 255;
-                    changed = true;
-                }
+                q = grad.at<float>(y, x + 1);
+                r = grad.at<float>(y, x - 1);
             }
-            else if (67.5 <= curr_dir and curr_dir < 112.5
-                    and (x - 1) >= 0
-                    and (x + 1) < image.rows)
+            else if (22.5 <= angle && angle < 67.5)
             {
-                double dir1 = grad[(x - 1) + y * image.rows];
-                double dir2 = grad[(x + 1) + y * image.rows];
-                if (((67.5 <= dir1 and dir1 < 112.5) or (67.5 < dir2 and dir2 < 112.5)) and curr_grad > t)
-                {
-                    image.at<uchar>(x, y) = 255;
-                    changed = true;
-                }
+                q = grad.at<float>(y + 1, x - 1);
+                r = grad.at<float>(y - 1, x + 1);
             }
-            else if (112.5 <= curr_dir and curr_dir < 157.5
-                    and (x - 1) >= 0
-                    and (y - 1) >= 0
-                    and (x + 1) < image.rows
-                    and (y + 1) < image.cols)
+            else if (67.5 <= angle && angle < 112.5)
             {
-                double dir1 = grad[(x - 1) + (y - 1) * image.rows];
-                double dir2 = grad[(x + 1) + (y + 1) * image.rows];
-                if (((112.5 <= dir1 and dir1 < 157.5) or (112.5 <= dir2 and dir2 < 157.5)) and curr_grad > t)
-                {
-                    image.at<uchar>(x, y) = 255;
-                    changed = true;
-                }
+                q = grad.at<float>(y + 1, x);
+                r = grad.at<float>(y - 1, x);
             }
-            else if (((0 <= curr_dir and curr_dir < 22.5)
-                    or (157.5 <= curr_dir and curr_dir <= 180.0))
-                    and (y - 1) >= 0
-                    and (y + 1) < image.cols)
+            else if (112.5 <= angle && angle < 157.5)
             {
-                double dir1 = grad[x + (y - 1) * image.rows];
-                double dir2 = grad[x + (y + 1) * image.rows];
-                if ((((0 <= dir1 and dir1 < 22.5) and (157.5 <= dir1 and dir1 <= 180.5))
-                    or ((0 <= dir2 and dir2 < 22.5) and (157.5 <= dir2 and dir2 <= 180.5))) and curr_grad > t)
-                {
-                    image.at<uchar>(x, y) = 255;
-                    changed = true;
-                }
+                q = grad.at<float>(y - 1, x - 1);
+                r = grad.at<float>(y + 1, x + 1);
             }
+
+            if (mag >= q && mag >= r)
+                suppressed.at<uchar>(y, x) = 255;
         }
     }
-    return changed;
+    return suppressed;
 }
 
-// Applies a convolution on an entire image given a convolution mask
-cv::Mat conv_with_mask(cv::Mat image, int conv_size)
+// =====================================================
+// Hysteresis thresholding — connect weak edges
+// =====================================================
+static void hysteresis(cv::Mat& edges, double low_thresh, double high_thresh)
 {
-    cv::Mat dst;
-    cv::Mat tmp_image;
-    double otsu_threshold = cv::threshold(image, dst, 0, 255, CV_THRESH_BINARY | CV_THRESH_OTSU);
-    auto edge_image = image.clone();
-    double *grad = new double[image.cols * image.rows];
-    double *dir = new double[image.cols * image.rows];
-    int mask1[3][3] = {{-1, -2, -1}, {0, 0, 0}, {1, 2, 1}};
-    int mask2[3][3] = {{-1, 0, 1}, {-2, 0, 2}, {-1, 0, 1}};
-    for (int y = 0; y < image.cols; y++)
+    cv::Mat strong_edges;
+    cv::threshold(edges, strong_edges, high_thresh, 255, cv::THRESH_BINARY);
+
+    cv::Mat weak_edges;
+    cv::threshold(edges, weak_edges, low_thresh, 255, cv::THRESH_BINARY);
+    weak_edges -= strong_edges;
+
+    // Connect weak edges to strong ones
+    for (int y = 1; y < edges.rows - 1; ++y)
     {
-        for (int x = 0; x < image.rows; x++)
+        for (int x = 1; x < edges.cols - 1; ++x)
         {
-           auto pair = conv_mask(image, x, y, conv_size, mask1, mask2);
-           grad[x + y * image.rows] = pair.first;
-           dir[x + y * image.rows] = pair.second / 2;
+            if (weak_edges.at<uchar>(y, x) == 255)
+            {
+                bool connected = false;
+                for (int j = -1; j <= 1; ++j)
+                {
+                    for (int i = -1; i <= 1; ++i)
+                    {
+                        if (strong_edges.at<uchar>(y + j, x + i) == 255)
+                        {
+                            connected = true;
+                            break;
+                        }
+                    }
+                    if (connected) break;
+                }
+
+                if (connected)
+                    edges.at<uchar>(y, x) = 255;
+                else
+                    edges.at<uchar>(y, x) = 0;
+            }
         }
     }
-    non_max_suppr(edge_image, grad, dir, otsu_threshold);
-    bool changed = hysterysis(edge_image, grad, dir, otsu_threshold * 0.5);
-    std::cout << changed << std::endl;
-    while (changed)
-    {
-        changed = hysterysis(edge_image, grad, dir, otsu_threshold * 0.5);
-        std::cout << changed << std::endl;
-    }
-    return edge_image;
 }
 
+// =====================================================
+// Main Canny-like function
+// =====================================================
+cv::Mat conv_with_mask(const cv::Mat& image, int conv_size)
+{
+    cv::Mat gray;
+    if (image.channels() == 3)
+        cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    else
+        gray = image.clone();
+
+    gray.convertTo(gray, CV_8UC1);
+    int maskX[3][3] = {
+        {-1, 0, 1},
+        {-2, 0, 2},
+        {-1, 0, 1}
+    };
+    int maskY[3][3] = {
+        {-1, -2, -1},
+        { 0,  0,  0},
+        { 1,  2,  1}
+    };
+
+    cv::Mat grad(gray.size(), CV_32FC1);
+    cv::Mat dir(gray.size(), CV_32FC1);
+
+    for (int y = 0; y < gray.rows; ++y)
+    {
+        for (int x = 0; x < gray.cols; ++x)
+        {
+            auto [magnitude, angle] = conv_mask_pixel(gray, x, y, maskX, maskY);
+            grad.at<float>(y, x) = static_cast<float>(magnitude);
+            dir.at<float>(y, x) = static_cast<float>(angle);
+        }
+    }
+
+    cv::Mat dummy;
+    double otsu_thresh = cv::threshold(gray, dummy, 0, 255,
+                                       cv::THRESH_BINARY | cv::THRESH_OTSU);
+
+    cv::Mat grad_norm;
+    cv::normalize(grad, grad_norm, 0, 255, cv::NORM_MINMAX, CV_8UC1);
+
+    cv::Mat edges = non_max_suppression(grad, dir, otsu_thresh);
+    hysteresis(edges, otsu_thresh * 0.5, otsu_thresh);
+
+    return edges;
+}
